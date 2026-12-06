@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">디시콘 AI 추천</string>
+    <string name="accessibility_service_label">디시콘 AI 추천 (디시인사이드 연동)</string>
+    <string name="accessibility_service_description">디시인사이드 앱에서 현재 보고 있는 게시글·댓글 맥락을 읽어 내 디시콘 리스트 중 가장 어울리는 아이콘을 추천합니다.</string>
+</resources>
