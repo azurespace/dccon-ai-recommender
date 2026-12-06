@@ -69,7 +69,7 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
             val labelBackground = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCC000000.toInt() }
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.WHITE
-                textSize = 20f
+                textSize = 24f
                 typeface = Typeface.DEFAULT_BOLD
             }
 
@@ -90,11 +90,11 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
                     val y = (index / GRID_DIMENSION * CELL_SIZE).toFloat()
                     val bitmap = decodedBitmaps.getOrNull(index)
                     if (bitmap != null) {
-                        val scale = minOf(184f / bitmap.width, 164f / bitmap.height)
+                        val scale = minOf(284f / bitmap.width, 252f / bitmap.height)
                         val halfWidth = bitmap.width * scale / 2f
                         val halfHeight = bitmap.height * scale / 2f
-                        val centerX = x + 100f
-                        val centerY = y + 110f
+                        val centerX = x + 150f
+                        val centerY = y + 168f
                         val bounds = RectF(
                             centerX - halfWidth, centerY - halfHeight,
                             centerX + halfWidth, centerY + halfHeight,
@@ -104,9 +104,9 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
                     }
 
                     val label = "#${index + 1}"
-                    val labelBounds = RectF(x + 4f, y + 2f, x + 16f + labelPaint.measureText(label), y + 27f)
-                    canvas.drawRoundRect(labelBounds, 4f, 4f, labelBackground)
-                    canvas.drawText(label, x + 10f, y + 22f, labelPaint)
+                    val labelBounds = RectF(x + 6f, y + 4f, x + 22f + labelPaint.measureText(label), y + 36f)
+                    canvas.drawRoundRect(labelBounds, 6f, 6f, labelBackground)
+                    canvas.drawText(label, x + 14f, y + 29f, labelPaint)
                 }
             } finally {
                 decodedBitmaps.forEach { it?.recycle() }
@@ -114,7 +114,7 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
 
             if (!hasImage) return@withContext null
             val output = ByteArrayOutputStream()
-            if (!sheet.compress(Bitmap.CompressFormat.JPEG, 84, output)) return@withContext null
+            if (!sheet.compress(Bitmap.CompressFormat.JPEG, 92, output)) return@withContext null
             "data:image/jpeg;base64,${Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)}"
         } finally {
             sheet.recycle()
@@ -186,7 +186,7 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
 
     private companion object {
         const val GRID_DIMENSION = 4
-        const val CELL_SIZE = 200
+        const val CELL_SIZE = 300
         const val SHEET_SIZE = GRID_DIMENSION * CELL_SIZE
         const val BROWSER_USER_AGENT = "Mozilla/5.0 (Linux; Android 15; SM-F971N) " +
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
