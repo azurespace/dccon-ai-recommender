@@ -77,7 +77,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _accountPackPicker = MutableStateFlow<AccountPackPickerState?>(null)
     val accountPackPicker: StateFlow<AccountPackPickerState?> = _accountPackPicker.asStateFlow()
 
+    private val _queuedReanalyzeIds = MutableStateFlow<Set<Long>>(emptySet())
+    val queuedReanalyzeIds: StateFlow<Set<Long>> = _queuedReanalyzeIds.asStateFlow()
+
     private var indexingJob: Job? = null
+    private var reanalyzeQueueJob: Job? = null
+    private val reanalyzeQueue = ArrayDeque<DcConItem>()
+    private var activeReanalyzeId: Long? = null
     private var librarySearchJob: Job? = null
 
     fun consumeSnackbar() {
@@ -135,6 +141,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelIndexing() {
         indexingJob?.cancel()
         indexingJob = null
+        reanalyzeQueueJob?.cancel()
+        reanalyzeQueueJob = null
+        reanalyzeQueue.clear()
+        activeReanalyzeId = null
+        _queuedReanalyzeIds.value = emptySet()
         _descriptionProgress.value = null
         showMessage("인덱싱을 중지했습니다. 완료된 항목은 캐시되어 유지됩니다.")
     }
@@ -330,28 +341,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun reanalyzeSingleHighPrecision(item: DcConItem) {
-        if (_descriptionProgress.value != null) return
-        indexingJob = viewModelScope.launch {
-            _descriptionProgress.value = "'${item.title}' 고해상도 정밀 재인식 중 (${DcConContactSheetIndexer.HIGH_PRECISION_MODEL})..."
+        if (item.id == activeReanalyzeId || item.id in _queuedReanalyzeIds.value) return
+        reanalyzeQueue.addLast(item)
+        _queuedReanalyzeIds.value = _queuedReanalyzeIds.value + item.id
+        if (reanalyzeQueueJob?.isActive == true) {
+            // Update live progress text immediately with new queue count
+            val currentText = _descriptionProgress.value
+            if (currentText != null) {
+                val base = currentText.substringBefore(" · 대기 ")
+                _descriptionProgress.value = "$base · 대기 ${reanalyzeQueue.size}개"
+            }
+            return
+        }
+        reanalyzeQueueJob = viewModelScope.launch {
+            var completedCount = 0
+            var lastCaptionPreview = ""
+            var lastTitle = item.title
+            var lastError: String? = null
             try {
-                val batchRes = app.contactSheetIndexer.reanalyzeHighPrecision(item)
-                val updated = batchRes.updatedItems.firstOrNull()
-                if (updated != null && batchRes.errorMessage == null &&
-                    (updated.description.isNotBlank() || updated.ocrCaption.isNotBlank())
-                ) {
-                    app.repository.save(updated)
-                    app.embeddingEngine.initializeIfModelExists()
-                    val embedded = embedAndPersistIfReady(updated)
-                    app.recommender.clearCache()
-                    val captionPreview = updated.ocrCaption.ifBlank { "(대사 없음)" }.take(24)
-                    val suffix = if (embedded) " + 벡터 갱신" else ""
-                    showMessage("'${item.title}' 정밀 재인식 완료 · \"$captionPreview\"$suffix")
-                } else {
-                    showMessage(batchRes.errorMessage ?: "정밀 재인식에 실패했습니다.")
+                // Wait cleanly if another batch/sync job is running
+                indexingJob?.let { activeJob ->
+                    if (activeJob.isActive) {
+                        _descriptionProgress.value = "진행 중인 작업 후 정밀 재인식 시작 (대기 ${reanalyzeQueue.size}개)..."
+                        activeJob.join()
+                    }
                 }
+                app.embeddingEngine.initializeIfModelExists()
+                while (reanalyzeQueue.isNotEmpty()) {
+                    coroutineContext.ensureActive()
+                    val next = reanalyzeQueue.removeFirst()
+                    activeReanalyzeId = next.id
+                    lastTitle = next.title
+                    val waitingSuffix = if (reanalyzeQueue.isNotEmpty()) " · 대기 ${reanalyzeQueue.size}개" else ""
+                    _descriptionProgress.value =
+                        "'${next.title}' PNG 고해상도 정밀 재인식 중 (${DcConContactSheetIndexer.HIGH_PRECISION_MODEL})$waitingSuffix"
+                    try {
+                        val batchRes = app.contactSheetIndexer.reanalyzeHighPrecision(next)
+                        val updated = batchRes.updatedItems.firstOrNull()
+                        if (updated != null && batchRes.errorMessage == null &&
+                            (updated.description.isNotBlank() || updated.ocrCaption.isNotBlank())
+                        ) {
+                            app.repository.save(updated)
+                            embedAndPersistIfReady(updated)
+                            app.recommender.clearCache()
+                            completedCount++
+                            lastCaptionPreview = updated.ocrCaption.ifBlank { "(대사 없음)" }.take(24)
+                        } else {
+                            lastError = batchRes.errorMessage ?: "정밀 재인식에 실패했습니다."
+                        }
+                    } finally {
+                        activeReanalyzeId = null
+                        _queuedReanalyzeIds.value = _queuedReanalyzeIds.value - next.id
+                    }
+                }
+                if (completedCount == 1) {
+                    showMessage("'$lastTitle' 정밀 재인식 완료 · \"$lastCaptionPreview\" + 벡터 갱신")
+                } else if (completedCount > 1) {
+                    showMessage("정밀 재인식 ${completedCount}개 완료 + 벡터 갱신")
+                } else if (lastError != null) {
+                    showMessage(lastError)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
             } finally {
+                activeReanalyzeId = null
+                reanalyzeQueue.clear()
+                _queuedReanalyzeIds.value = emptySet()
                 _descriptionProgress.value = null
-                indexingJob = null
+                reanalyzeQueueJob = null
             }
         }
     }
@@ -403,23 +460,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Supports filtering by search/pack query so the user can index favorite packs first!
      */
     fun generateAndCacheMissingDescriptions(filterQuery: String = "") =
-        generateAndCacheMissingDescriptions(filterQuery, onlyIds = null)
+        runBatchContactSheetIndexing(filterQuery = filterQuery, onlyIds = null, includeAlreadyIndexed = false)
 
-    private fun generateAndCacheMissingDescriptions(filterQuery: String, onlyIds: Set<Long>?) {
+    fun reanalyzeAllBatchDescriptions(filterQuery: String = "", onlyItems: List<DcConItem>? = null) =
+        runBatchContactSheetIndexing(
+            filterQuery = if (onlyItems != null) "" else filterQuery,
+            onlyIds = onlyItems?.mapTo(mutableSetOf()) { it.id },
+            includeAlreadyIndexed = true,
+        )
+
+    private fun generateAndCacheMissingDescriptions(filterQuery: String, onlyIds: Set<Long>?) =
+        runBatchContactSheetIndexing(filterQuery = filterQuery, onlyIds = onlyIds, includeAlreadyIndexed = false)
+
+    private fun runBatchContactSheetIndexing(
+        filterQuery: String,
+        onlyIds: Set<Long>?,
+        includeAlreadyIndexed: Boolean,
+    ) {
         if (_descriptionProgress.value != null) return
         indexingJob = viewModelScope.launch {
             val q = filterQuery.trim().lowercase()
-            val allItems = app.repository.getAll()
+            val allItems = app.repository.getAll().sortedBy { it.id }
             val targets = allItems.filter { item ->
                 val matchesFilter = q.isEmpty() ||
                     item.packName.lowercase().contains(q) ||
                     item.title.lowercase().contains(q) ||
                     item.tags.any { it.lowercase().contains(q) }
-                matchesFilter && !item.isSemanticallyIndexed && (onlyIds == null || item.id in onlyIds)
+                val matchesIndexState = includeAlreadyIndexed || !item.isSemanticallyIndexed
+                matchesFilter && matchesIndexState && (onlyIds == null || item.id in onlyIds)
             }
 
             if (targets.isEmpty()) {
-                showMessage("새로 시맨틱 분석할 디시콘이 없습니다.")
+                showMessage(
+                    if (includeAlreadyIndexed) "배치 재분석할 디시콘이 없습니다."
+                    else "새로 시맨틱 분석할 디시콘이 없습니다.",
+                )
                 return@launch
             }
 
@@ -428,13 +503,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             var updatedCount = 0
             var embeddedCount = 0
             var firstError: String? = null
+            val actionLabel = if (includeAlreadyIndexed) "4×4 PNG 고화질 재분석" else "4×4 격자 비전 분석"
 
             try {
                 batches.forEachIndexed { batchIdx, batch ->
                     coroutineContext.ensureActive()
                     val doneSoFar = batchIdx * DcConContactSheetIndexer.BATCH_SIZE
                     _descriptionProgress.value =
-                        "4×4 격자 비전 분석 중 (${batchIdx + 1}/${batches.size} 배치 · ${doneSoFar}/${targets.size}개)..."
+                        "$actionLabel 중 (${batchIdx + 1}/${batches.size} 배치 · ${doneSoFar}/${targets.size}개)..."
 
                     val res = app.contactSheetIndexer.indexBatch(batch)
                     if (res.errorMessage != null && firstError == null) {
@@ -443,10 +519,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     for ((idx, enriched) in res.updatedItems.withIndex()) {
                         coroutineContext.ensureActive()
                         val orig = batch[idx]
-                        if (enriched.description != orig.description ||
+                        val changed = enriched.description != orig.description ||
                             enriched.exampleReplies != orig.exampleReplies ||
-                            enriched.ocrCaption != orig.ocrCaption
-                        ) {
+                            enriched.ocrCaption != orig.ocrCaption ||
+                            enriched.reactionAxes != orig.reactionAxes
+                        if (changed || (includeAlreadyIndexed && res.errorMessage == null && enriched.description.isNotBlank())) {
                             app.repository.save(enriched)
                             updatedCount++
                             if (embedAndPersistIfReady(enriched)) embeddedCount++
@@ -461,8 +538,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (updatedCount > 0) {
-                val vecSuffix = if (embeddedCount > 0) " (로컬 벡터 ${embeddedCount}개 생성)" else ""
-                showMessage("${updatedCount}개 디시콘 시맨틱 캐시 완료!$vecSuffix")
+                app.recommender.clearCache()
+                val vecSuffix = if (embeddedCount > 0) " (로컬 벡터 ${embeddedCount}개 갱신)" else ""
+                showMessage("$actionLabel 완료: ${updatedCount}개 업데이트!$vecSuffix")
             } else {
                 showMessage(firstError ?: "시맨틱 분석에 실패했습니다.")
             }

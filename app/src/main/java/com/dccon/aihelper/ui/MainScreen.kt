@@ -160,6 +160,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
     val accountSyncReport by viewModel.accountSyncReport.collectAsStateWithLifecycle()
     val accountPackPicker by viewModel.accountPackPicker.collectAsStateWithLifecycle()
+    val queuedReanalyzeIds by viewModel.queuedReanalyzeIds.collectAsStateWithLifecycle()
 
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     val selectedTab = AppTab.entries[selectedTabIndex]
@@ -322,6 +323,7 @@ fun MainScreen(viewModel: MainViewModel) {
                             isExpandedWidth = isExpandedWidth,
                             icons = icons,
                             descriptionProgress = descriptionProgress,
+                            queuedReanalyzeIds = queuedReanalyzeIds,
                             embeddingStatus = embeddingStatus,
                             embeddingSearchResult = libraryEmbeddingResults,
                             isEmbeddingSearching = isLibraryEmbeddingSearching,
@@ -341,6 +343,7 @@ fun MainScreen(viewModel: MainViewModel) {
                             },
                             onGenerateSingleDescription = viewModel::reanalyzeSingleHighPrecision,
                             onReanalyzePack = viewModel::reanalyzePackHighPrecision,
+                            onReanalyzeBatch = viewModel::reanalyzeAllBatchDescriptions,
                             onGenerateMissingDescriptions = viewModel::generateAndCacheMissingDescriptions,
                             onBuildLocalEmbeddings = viewModel::buildMissingLocalEmbeddings,
                             onCancelIndexing = viewModel::cancelIndexing,
@@ -937,6 +940,7 @@ private fun LibraryTab(
     isExpandedWidth: Boolean,
     icons: List<DcConItem>,
     descriptionProgress: String?,
+    queuedReanalyzeIds: Set<Long>,
     embeddingStatus: EmbeddingModelStatus,
     embeddingSearchResult: RecommendationResult?,
     isEmbeddingSearching: Boolean,
@@ -949,6 +953,7 @@ private fun LibraryTab(
     onCopy: (DcConItem) -> Unit,
     onGenerateSingleDescription: (DcConItem) -> Unit,
     onReanalyzePack: (String, List<DcConItem>) -> Unit,
+    onReanalyzeBatch: (String, List<DcConItem>?) -> Unit,
     onGenerateMissingDescriptions: (String) -> Unit,
     onBuildLocalEmbeddings: () -> Unit,
     onCancelIndexing: () -> Unit,
@@ -965,6 +970,7 @@ private fun LibraryTab(
     var selectedPackKeys by remember { mutableStateOf(emptySet<String>()) }
     var pendingDeleteGroups by remember { mutableStateOf<List<LibraryPackGroup>?>(null) }
     var pendingReanalyzeGroup by remember { mutableStateOf<LibraryPackGroup?>(null) }
+    var pendingBatchReanalyze by remember { mutableStateOf<Pair<String, List<DcConItem>?>?>(null) }
 
     val semanticallyIndexedCount = remember(icons) { icons.count { it.isSemanticallyIndexed } }
     val vectorEmbeddedCount = remember(icons, embeddingStatus.indexedVectorCount) {
@@ -1199,6 +1205,21 @@ private fun LibraryTab(
                                     )
                                 }
                             }
+                            if (icons.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val label = if (query.isNotBlank()) "검색된 항목 (${filtered.size}개)" else "전체 보유 콘 (${icons.size}개)"
+                                        pendingBatchReanalyze = label to if (query.isNotBlank()) filtered else null
+                                    },
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        if (query.isNotBlank()) "검색된 콘 4×4 PNG 재분석"
+                                        else "기존 분석 4×4 PNG 일괄 재분석",
+                                    )
+                                }
+                            }
                             if (vectorEmbeddedCount < icons.size) {
                                 OutlinedButton(onClick = onBuildLocalEmbeddings) {
                                     Text(
@@ -1390,6 +1411,19 @@ private fun LibraryTab(
                                         }
                                     }
                                     OutlinedButton(
+                                        onClick = {
+                                            pendingBatchReanalyze = "'${group.packName}' (${group.items.size}개)" to group.items
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("팩 4×4 PNG 재분석 (${group.items.size}개)")
+                                    }
+                                    OutlinedButton(
                                         onClick = { pendingReanalyzeGroup = group },
                                     ) {
                                         Icon(
@@ -1398,7 +1432,7 @@ private fun LibraryTab(
                                             modifier = Modifier.size(16.dp),
                                         )
                                         Spacer(Modifier.width(6.dp))
-                                        Text("팩 정밀 재인식 (${group.items.size}개)")
+                                        Text("1장씩 정밀 재인식")
                                     }
                                 }
                             }
@@ -1408,7 +1442,7 @@ private fun LibraryTab(
                             DcConLibraryCard(
                                 item = item,
                                 similarityScore = embeddingScoreById[item.id],
-                                isBusy = descriptionProgress != null,
+                                isQueuedForReanalyze = item.id in queuedReanalyzeIds,
                                 onToggleFavorite = { onToggleFavorite(item) },
                                 onEdit = { onEdit(item) },
                                 onDelete = { onDelete(item) },
@@ -1435,7 +1469,7 @@ private fun LibraryTab(
                     DcConLibraryCard(
                         item = item,
                         similarityScore = embeddingScoreById[item.id],
-                        isBusy = descriptionProgress != null,
+                        isQueuedForReanalyze = item.id in queuedReanalyzeIds,
                         onToggleFavorite = { onToggleFavorite(item) },
                         onEdit = { onEdit(item) },
                         onDelete = { onDelete(item) },
@@ -1511,6 +1545,33 @@ private fun LibraryTab(
             },
             dismissButton = {
                 TextButton(onClick = { pendingReanalyzeGroup = null }) { Text("취소") }
+            },
+        )
+    }
+
+    pendingBatchReanalyze?.let { (targetLabel, targetItems) ->
+        val count = targetItems?.size ?: icons.size
+        val batchCount = (count + com.dccon.aihelper.ai.DcConContactSheetIndexer.BATCH_SIZE - 1) /
+            com.dccon.aihelper.ai.DcConContactSheetIndexer.BATCH_SIZE
+        AlertDialog(
+            onDismissRequest = { pendingBatchReanalyze = null },
+            title = { Text("4×4 PNG 고화질 일괄 재분석") },
+            text = {
+                Text(
+                    "$targetLabel 을 1200×1200 무손실 PNG 4×4 시트(${batchCount}회 배치)로 다시 분석해 " +
+                        "대사·설명·반응축·임베딩 벡터를 덮어씁니다. 진행 중 언제든 [중지]할 수 있고 완료된 배치는 자동 저장됩니다.",
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReanalyzeBatch(query, targetItems)
+                        pendingBatchReanalyze = null
+                    },
+                ) { Text("재분석 시작 (${batchCount}배치)") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBatchReanalyze = null }) { Text("취소") }
             },
         )
     }
@@ -1619,7 +1680,7 @@ private fun LibraryPackHeaderCard(
 private fun DcConLibraryCard(
     item: DcConItem,
     similarityScore: Float? = null,
-    isBusy: Boolean,
+    isQueuedForReanalyze: Boolean,
     onToggleFavorite: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -1691,10 +1752,16 @@ private fun DcConLibraryCard(
                 horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                TextButton(enabled = !isBusy, onClick = onGenerateDescription) {
+                TextButton(enabled = !isQueuedForReanalyze, onClick = onGenerateDescription) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (item.description.isBlank()) "AI 분석" else "정밀 재인식")
+                    Text(
+                        when {
+                            isQueuedForReanalyze -> "재인식 대기 중"
+                            item.description.isBlank() -> "AI 분석"
+                            else -> "정밀 재인식"
+                        },
+                    )
                 }
                 TextButton(onClick = onFindSimilar) {
                     Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(16.dp))

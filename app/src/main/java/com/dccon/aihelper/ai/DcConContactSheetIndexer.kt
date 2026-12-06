@@ -114,8 +114,8 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
 
             if (!hasImage) return@withContext null
             val output = ByteArrayOutputStream()
-            if (!sheet.compress(Bitmap.CompressFormat.JPEG, 92, output)) return@withContext null
-            "data:image/jpeg;base64,${Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)}"
+            if (!sheet.compress(Bitmap.CompressFormat.PNG, 100, output)) return@withContext null
+            "data:image/png;base64,${Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)}"
         } finally {
             sheet.recycle()
         }
@@ -140,8 +140,8 @@ class AndroidContactSheetRenderer(context: Context, httpClient: OkHttpClient) : 
                 val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
                 canvas.drawBitmap(bitmap, null, RectF(0f, 0f, outW.toFloat(), outH.toFloat()), paint)
                 val output = ByteArrayOutputStream()
-                if (!canvasBitmap.compress(Bitmap.CompressFormat.JPEG, 94, output)) return@withContext null
-                "data:image/jpeg;base64,${Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)}"
+                if (!canvasBitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) return@withContext null
+                "data:image/png;base64,${Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)}"
             } finally {
                 canvasBitmap.recycle()
             }
