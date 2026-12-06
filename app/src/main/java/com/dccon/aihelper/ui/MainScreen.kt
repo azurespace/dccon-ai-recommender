@@ -361,6 +361,9 @@ fun MainScreen(viewModel: MainViewModel) {
                             onDownloadEmbeddingModel = viewModel::downloadEmbeddingModel,
                             onUnmutePack = viewModel::unmutePack,
                             onClearAllMutes = viewModel::clearAllMutes,
+                            onClearTrayCaches = viewModel::clearTrayPositionCaches,
+                            onResyncPackPositions = viewModel::resyncPackPositions,
+                            isTrayResyncBusy = descriptionProgress != null,
                             onUpdateSettings = viewModel::updateSettings,
                         )
                     }
@@ -1777,6 +1780,9 @@ private fun SettingsTab(
     onDownloadEmbeddingModel: () -> Unit,
     onUnmutePack: (String) -> Unit,
     onClearAllMutes: () -> Unit,
+    onClearTrayCaches: () -> Unit,
+    onResyncPackPositions: () -> Unit,
+    isTrayResyncBusy: Boolean,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
 ) {
     var modelInput by remember(settings.modelName) { mutableStateOf(settings.modelName) }
@@ -2001,6 +2007,31 @@ private fun SettingsTab(
                     }
                     OutlinedButton(onClick = onClearAllMutes) {
                         Text("모든 추천 제외 항목 복구")
+                    }
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("트레이 위치 캐시 & 순서 관리", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "디시 앱에서 팩 순서를 바꿨거나 콘 위치가 어긋나면 학습된 팩 탭·썸네일 캐시를 비우거나 보유 팩 목록을 다시 동기화할 수 있습니다 (기존 AI 설명·벡터는 유지됩니다).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalButton(onClick = onClearTrayCaches) {
+                        Text("트레이 위치 캐시 비우기")
+                    }
+                    OutlinedButton(
+                        enabled = !isTrayResyncBusy,
+                        onClick = onResyncPackPositions,
+                    ) {
+                        Text(if (isTrayResyncBusy) "동기화 중..." else "보유 팩 순서 재동기화")
                     }
                 }
             }

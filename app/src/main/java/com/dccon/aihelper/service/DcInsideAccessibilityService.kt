@@ -103,6 +103,10 @@ class DcInsideAccessibilityService : AccessibilityService() {
         }
         DcInsideContextBus.screenCapturer = DcInsideScreenCapturer { captureDcInsideScreenshotsBase64() }
         DcInsideContextBus.draftInserter = DcInsideDraftInserter { text -> insertDraftIntoDcInside(text) }
+        DcInsideContextBus.trayCacheClearer = {
+            if (::packOrderCache.isInitialized) packOrderCache.clear()
+            if (::packThumbnailStore.isInitialized) packThumbnailStore.clear()
+        }
         DcInsideContextBus.setAccessibilityConnected(true)
         updateForeground(isDcInsideVisible())
     }
@@ -794,6 +798,7 @@ class DcInsideAccessibilityService : AccessibilityService() {
         DcInsideContextBus.contextCapturer = null
         DcInsideContextBus.screenCapturer = null
         DcInsideContextBus.draftInserter = null
+        DcInsideContextBus.trayCacheClearer = null
         updateForeground(false)
         DcInsideContextBus.setAccessibilityConnected(false)
     }

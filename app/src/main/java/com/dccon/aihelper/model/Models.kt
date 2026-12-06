@@ -119,7 +119,8 @@ object DcConGridLocator {
 
     /**
      * Computes 0-based index and formatted 4-column tray coordinates ("3번째 줄 2번 (#10)")
-     * inside each pack sorted by DCInside's native `dcConDetailIdx` order.
+     * inside each pack in DCInside's native display order (`package_detail` array insertion
+     * order stored as ascending Room `id`, NOT numeric `dcConDetailIdx` which can be descending).
      */
     fun buildPositions(catalog: List<DcConItem>, columns: Int = 4): Map<Long, DcConGridPosition> {
         if (catalog.isEmpty() || columns <= 0) return emptyMap()
@@ -130,7 +131,7 @@ object DcConGridLocator {
         for ((_, packItems) in grouped) {
             val ordered = packItems.sortedWith(
                 compareBy<DcConItem>(
-                    { it.dcConDetailIdx?.toLongOrNull() ?: Long.MAX_VALUE },
+                    { if (it.id > 0L) 0 else 1 },
                     { it.id },
                 ),
             )

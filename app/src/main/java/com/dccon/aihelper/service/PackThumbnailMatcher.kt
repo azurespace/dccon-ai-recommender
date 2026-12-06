@@ -177,6 +177,12 @@ class PackThumbnailStore(context: Context) {
         return result
     }
 
+    @Synchronized
+    fun clear() {
+        memory.clear()
+        prefs.edit().clear().apply()
+    }
+
     /**
      * Returns all cached signatures for [packName], lazily fetching the pack's `main_img`
      * (or [firstIconUri] fallback) once if no signature is cached yet.

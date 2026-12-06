@@ -15,6 +15,8 @@ import com.dccon.aihelper.model.EmbeddingModelStatus
 import com.dccon.aihelper.model.RecommendationResult
 import com.dccon.aihelper.model.ScreenContext
 import com.dccon.aihelper.service.DcInsideContextBus
+import com.dccon.aihelper.service.PackOrderCache
+import com.dccon.aihelper.service.PackThumbnailStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -243,6 +245,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.tasteStore.clearAllMutes()
         app.recommender.clearCache()
         showMessage("모든 추천 제외 항목을 복구했습니다.")
+    }
+
+    fun clearTrayPositionCaches() {
+        DcInsideContextBus.trayCacheClearer?.invoke() ?: run {
+            PackOrderCache(app).clear()
+            PackThumbnailStore(app).clear()
+        }
+        app.recommender.clearCache()
+        showMessage("트레이 팩 위치·썸네일 캐시를 초기화했습니다. 다음 탐색 시 최신 위치로 다시 학습합니다.")
+    }
+
+    fun resyncPackPositions() {
+        if (_descriptionProgress.value != null) return
+        indexingJob = viewModelScope.launch {
+            val allItems = app.repository.getAll()
+            val packageIds = allItems
+                .sortedBy { it.id }
+                .mapNotNull { it.dcConPackageIdx?.trim()?.takeIf(String::isNotEmpty) }
+                .distinct()
+            if (packageIds.isEmpty()) {
+                showMessage("재동기화할 디시콘 팩 번호가 없습니다.")
+                return@launch
+            }
+            var refreshedPacks = 0
+            var addedCount = 0
+            try {
+                packageIds.forEachIndexed { idx, pkgId ->
+                    coroutineContext.ensureActive()
+                    _descriptionProgress.value = "팩 순서 재동기화 중 (${idx + 1}/${packageIds.size})..."
+                    runCatching {
+                        val latest = app.dcconFetcher.fetchPackageByIdx(pkgId)
+                        if (latest.isNotEmpty()) {
+                            val merged = app.repository.mergeSyncedItems(latest, replaceExisting = false)
+                            refreshedPacks++
+                            addedCount += merged.addedIds.size
+                        }
+                    }
+                }
+                DcInsideContextBus.trayCacheClearer?.invoke() ?: run {
+                    PackOrderCache(app).clear()
+                    PackThumbnailStore(app).clear()
+                }
+                app.recommender.clearCache()
+                val extra = if (addedCount > 0) " (신규 콘 ${addedCount}개 추가)" else ""
+                showMessage("${refreshedPacks}/${packageIds.size}개 팩 순서·트레이 캐시를 최신화했습니다$extra.")
+            } finally {
+                _descriptionProgress.value = null
+                indexingJob = null
+            }
+        }
     }
 
     fun exportIconsJson(onResult: (String) -> Unit) {

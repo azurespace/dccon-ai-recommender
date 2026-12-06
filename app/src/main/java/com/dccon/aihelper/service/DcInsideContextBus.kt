@@ -71,6 +71,7 @@ object DcInsideContextBus {
     @Volatile var contextCapturer: DcInsideContextCapturer? = null
     @Volatile var screenCapturer: DcInsideScreenCapturer? = null
     @Volatile var draftInserter: DcInsideDraftInserter? = null
+    @Volatile var trayCacheClearer: (() -> Unit)? = null
     @Volatile var autoShowOverlayEnabled: Boolean = true
     @Volatile var autoRecommendEnabled: Boolean = true
     @Volatile var backgroundPrefetchEnabled: Boolean = false

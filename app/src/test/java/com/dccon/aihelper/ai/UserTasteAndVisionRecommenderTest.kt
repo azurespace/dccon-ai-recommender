@@ -224,6 +224,18 @@ class UserTasteAndVisionRecommenderTest {
     }
 
     @Test
+    fun gridLocatorPreservesServerInsertionOrderWhenDetailIdxIsDescending() {
+        val a1 = DcConItem(id = 10, packName = "얀르콘", title = "a1", dcConPackageIdx = "148254", dcConDetailIdx = "4768991")
+        val a2 = DcConItem(id = 11, packName = "얀르콘", title = "a2", dcConPackageIdx = "148254", dcConDetailIdx = "4768990")
+        val a3 = DcConItem(id = 12, packName = "얀르콘", title = "a3", dcConPackageIdx = "148254", dcConDetailIdx = "4768989")
+
+        val positions = com.dccon.aihelper.model.DcConGridLocator.buildPositions(listOf(a3, a1, a2))
+        assertEquals(0, positions[a1.id]?.indexInPack)
+        assertEquals(1, positions[a2.id]?.indexInPack)
+        assertEquals(2, positions[a3.id]?.indexInPack)
+    }
+
+    @Test
     fun includesPostBodyAndKeepsGptPicksAheadOfLocalCandidates() = runBlocking {
         MockWebServer().use { server ->
             val queries = mutableListOf<String>()
