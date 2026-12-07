@@ -252,7 +252,7 @@ class DcConVisionDescriber(
          * - `http://` or `https://` URLs are passed through directly.
          * - `data:` URIs are passed through directly.
          * - Local `content://` or `file://` URIs are decoded, downscaled to <= 512px,
-         *   and JPEG-encoded as a `data:image/jpeg;base64,...` URI.
+         *   and PNG-encoded as a `data:image/png;base64,...` URI.
          */
         suspend fun resolveImageForApi(context: Context, imageUri: String): String? = withContext(Dispatchers.IO) {
             val trimmed = imageUri.trim()
@@ -303,11 +303,11 @@ class DcConVisionDescriber(
                 ?: return null
             val scaled = scaleDownIfNeeded(bitmap, maxDim = 512)
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            scaled.compress(Bitmap.CompressFormat.PNG, 100, out)
             if (scaled !== bitmap) scaled.recycle()
             bitmap.recycle()
             val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
-            return "data:image/jpeg;base64,$b64"
+            return "data:image/png;base64,$b64"
         }
 
         private fun scaleDownIfNeeded(bitmap: Bitmap, maxDim: Int): Bitmap {

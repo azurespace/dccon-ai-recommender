@@ -617,7 +617,10 @@ class OpenAiIconRecommender(
                                 for (frame in screenshotsBase64) {
                                     add(buildJsonObject {
                                         put("type", "input_image")
-                                        put("image_url", "data:image/jpeg;base64,$frame")
+                                        put(
+                                            "image_url",
+                                            if (frame.startsWith("data:")) frame else "data:image/png;base64,$frame",
+                                        )
                                     })
                                 }
                             },

@@ -159,8 +159,8 @@ class UserTasteAndVisionRecommenderTest {
             assertTrue(content.first().jsonObject.getValue("text").jsonPrimitive.content.contains("사용자 평소 선호 성향"))
             val image = content[1].jsonObject
             assertEquals("input_image", image.getValue("type").jsonPrimitive.content)
-            assertEquals("data:image/jpeg;base64,abc123", image.getValue("image_url").jsonPrimitive.content)
-            assertEquals("data:image/jpeg;base64,secondFrame", content[2].jsonObject.getValue("image_url").jsonPrimitive.content)
+            assertEquals("data:image/png;base64,abc123", image.getValue("image_url").jsonPrimitive.content)
+            assertEquals("data:image/png;base64,secondFrame", content[2].jsonObject.getValue("image_url").jsonPrimitive.content)
             assertTrue(body.getValue("instructions").jsonPrimitive.content.contains("상대방이 단 디시콘 이미지"))
             val schema = body.getValue("text").jsonObject.getValue("format").jsonObject.getValue("schema").jsonObject
             val reaction = schema.getValue("properties").jsonObject.getValue("reactionOptions").jsonObject

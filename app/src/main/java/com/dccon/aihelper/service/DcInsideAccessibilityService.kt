@@ -422,9 +422,9 @@ class DcInsideAccessibilityService : AccessibilityService() {
                     Bitmap.createScaledBitmap(content, MAX_SCREENSHOT_WIDTH, height, true)
                 } else content
                 try {
-                    val jpeg = ByteArrayOutputStream()
-                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 75, jpeg)) return null
-                    return Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
+                    val png = ByteArrayOutputStream()
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, png)) return null
+                    return Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)
                 } finally {
                     if (bitmap !== content) bitmap.recycle()
                 }

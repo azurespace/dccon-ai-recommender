@@ -864,7 +864,17 @@ class DcConTrayLocator(
         var consecutiveNullProbes = 0
         val visited = mutableSetOf<Triple<Rect, List<GridCell>, IntRange?>>()
         for (step in 0 until 64) {
-            if (probe?.direction == 0 && probe.visible != null) return GridTarget(probe.visible, currentGrid.columns)
+            if (probe?.direction == 0 && probe.visible != null) {
+                val (settledGrid, settledProbe) = awaitSettledGrid(currentGrid, targetIndex)
+                if (settledProbe?.direction == 0 && settledProbe.visible != null) {
+                    return GridTarget(settledProbe.visible, settledGrid.columns)
+                }
+                currentGrid = settledGrid
+                probe = settledProbe
+                if (probe?.direction == 0 && probe.visible != null) {
+                    return GridTarget(probe.visible, currentGrid.columns)
+                }
+            }
             if (probe == null) {
                 consecutiveNullProbes++
                 if (consecutiveNullProbes >= 4) {
@@ -894,11 +904,32 @@ class DcConTrayLocator(
             probe = probeGrid(currentGrid, targetIndex)
         }
 
-        // Re-read after settling. A rectangle from an earlier frame can now contain another sticker.
-        val finalGrid = readGrid() ?: return null
-        val final = probeGrid(finalGrid, targetIndex)
+        // Wait until RecyclerView scroll inertia completely stops before measuring the final highlight rect.
+        val (finalGrid, final) = awaitSettledGrid(currentGrid, targetIndex)
         val visible = if (final?.direction == 0) final.visible else final?.boundsAtEdge()
         return GridTarget(visible, finalGrid.columns)
+    }
+
+    private suspend fun awaitSettledGrid(
+        initial: StickerGrid,
+        targetIndex: Int,
+    ): Pair<StickerGrid, GridProbe?> {
+        var prev = initial
+        var stableTicks = 0
+        repeat(10) {
+            delay(55)
+            val curr = readGrid() ?: return@repeat
+            if (curr.cells == prev.cells && curr.viewport == prev.viewport) {
+                stableTicks++
+                if (stableTicks >= 1) {
+                    return curr to probeGrid(curr, targetIndex)
+                }
+            } else {
+                stableTicks = 0
+                prev = curr
+            }
+        }
+        return prev to probeGrid(prev, targetIndex)
     }
 
     private fun readGrid(): StickerGrid? = withRoot { root ->

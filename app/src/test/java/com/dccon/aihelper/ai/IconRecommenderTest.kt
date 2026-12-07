@@ -69,7 +69,7 @@ class IconRecommenderTest {
             val content = body.getValue("input").jsonArray.single().jsonObject.getValue("content").jsonArray
             assertFalse(content.first().jsonObject.getValue("text").jsonPrimitive.content.contains("디시콘 후보 카탈로그"))
             assertFalse(content.first().jsonObject.getValue("text").jsonPrimitive.content.contains(other.title))
-            assertEquals("data:image/jpeg;base64,abc123", content[1].jsonObject.getValue("image_url").jsonPrimitive.content)
+            assertEquals("data:image/png;base64,abc123", content[1].jsonObject.getValue("image_url").jsonPrimitive.content)
             val format = body.getValue("text").jsonObject.getValue("format").jsonObject
             assertTrue(body.getValue("instructions").jsonPrimitive.content.contains("서로 다른 예상 반응을 5개 제시하세요"))
             assertEquals("expected_reactions", format.getValue("name").jsonPrimitive.content)
