@@ -21,6 +21,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
+private typealias GridProbe = GridProbeSnapshot<Rect>
+
 internal const val DCConGridViewId = "com.dcinside.app.android:id/dccon_picker_item_list"
 
 internal fun cleanPackHeader(raw: String): String =
@@ -111,23 +113,23 @@ class DcConTrayLocator(
         }
 
         // 3. Scroll the sticker grid to the target icon WITHOUT ever clicking an icon!
-        val gridTarget = request.indexInPack.takeIf { it >= 0 }?.let { scrollGridAndGetIconBounds(it) }
-        val highlightRect = gridTarget?.bounds
-        val location = gridTarget?.let { DcConGridLocator.locationLabel(request.indexInPack, it.columns) }
-            ?: request.locationLabel
-        return if (highlightRect != null) {
-            TrayLocateOutcome(
-                foundPack = true,
-                highlightBounds = highlightRect,
-                message = "📍 ${request.packName} · $location — 표시된 아이콘을 탭하세요!",
-            )
-        } else {
-            TrayLocateOutcome(
-                foundPack = true,
-                highlightBounds = null,
-                message = "'${request.packName}' 팩을 선택했습니다 · ${location}에서 선택하세요",
-            )
+        val selectedTab = selectedPackTabKey()
+        val target = request.indexInPack.takeIf { it >= 0 }?.let {
+            scrollGridAndGetIconBounds(it, request.packName)
         }
+        val location = target?.let { DcConGridLocator.locationLabel(request.indexInPack, it.settled.grid.columns) }
+            ?: request.locationLabel
+        val highlight = target?.bounds?.let { bounds ->
+            val snapshot = target.settled.grid
+            TrayHighlight(bounds, snapshot.motionVersion) {
+                readGrid() == snapshot && (selectedTab == null || selectedPackTabKey() == selectedTab)
+            }
+        }
+        return TrayLocateOutcome(
+            foundPack = true,
+            highlight = highlight,
+            message = "'${request.packName}' 팩을 선택했습니다 · ${location}에서 선택하세요",
+        )
     }
 
     private fun isTrayOpen(): Boolean = withRoot { root ->
@@ -554,6 +556,12 @@ class DcConTrayLocator(
         try { describePackBar(bar, root.bounds()) } finally { bar.recycle() }
     }
 
+    private fun selectedPackTabKey(): PackTabKey? {
+        val bar = readPackBar() ?: return null
+        val selected = bar.tabs.singleOrNull { it.selected } ?: return null
+        return packTabKey(selected.position, bar.position)
+    }
+
     private fun describePackBar(bar: AccessibilityNodeInfo, window: Rect): PackBar? {
         val bounds = bar.bounds()
         if (!bounds.intersect(window)) return null
@@ -809,40 +817,26 @@ class DcConTrayLocator(
         val columns: Int,
         val headerRows: Int,
         val event: TrayScrollWindow?,
+        val motionVersion: Long,
+        val packHeader: String?,
     )
 
-    private data class GridProbe(
-        val direction: Int,
-        val visible: Rect? = null,
-        val visibleRatio: Float = 0f,
-        val rowDistance: Int = 0,
-    ) {
-        val nudge: Boolean get() = visible != null && direction != 0
+    private data class GridTarget(val settled: SettledGridSnapshot<StickerGrid>, val bounds: Rect?)
 
-        fun boundsAtEdge(): Rect? = visible?.takeIf { visibleRatio >= 0.4f }
-    }
-
-    private data class GridTarget(val bounds: Rect?, val columns: Int)
-
-    private suspend fun scrollGridAndGetIconBounds(targetIndex: Int): GridTarget? {
+    private suspend fun scrollGridAndGetIconBounds(targetIndex: Int, packName: String): GridTarget? {
         var grid = readGrid()
-        if (grid == null || grid.cells.isEmpty()) {
-            repeat(4) {
-                delay(40)
-                val next = readGrid()
-                if (next != null && next.cells.isNotEmpty()) {
-                    grid = next
-                    return@repeat
-                }
-            }
+        for (attempt in 1..4) {
+            if (grid != null && grid.cells.isNotEmpty()) break
+            delay(40)
+            grid = readGrid()
         }
         var currentGrid = grid ?: return null
         var probe = probeGrid(currentGrid, targetIndex)
-        if (probe?.direction == 0 && probe.visible != null) return GridTarget(probe.visible, currentGrid.columns)
+        val initiallyVisible = probe?.direction == 0 && probe.visible != null
 
         val (row, column) = gridPosition(targetIndex, currentGrid.columns, currentGrid.headerRows)
         Log.d(TAG, "Grid target=$targetIndex row=$row column=$column columns=${currentGrid.columns} viewport=${currentGrid.viewport}")
-        if (probe?.nudge != true && withRoot { scrollGridToPosition(it, row, column) } == true) {
+        if (!initiallyVisible && probe?.nudge != true && withRoot { scrollGridToPosition(it, row, column) } == true) {
             val jumped = waitForGridMove(currentGrid)
             if (jumped != null) {
                 currentGrid = jumped
@@ -861,19 +855,15 @@ class DcConTrayLocator(
 
         var lastDirection = 0
         var reversalCount = 0
+        var failedNudgeAt: StickerGrid? = null
         var consecutiveNullProbes = 0
         val visited = mutableSetOf<Triple<Rect, List<GridCell>, IntRange?>>()
         for (step in 0 until 64) {
             if (probe?.direction == 0 && probe.visible != null) {
-                val (settledGrid, settledProbe) = awaitSettledGrid(currentGrid, targetIndex)
-                if (settledProbe?.direction == 0 && settledProbe.visible != null) {
-                    return GridTarget(settledProbe.visible, settledGrid.columns)
-                }
-                currentGrid = settledGrid
-                probe = settledProbe
-                if (probe?.direction == 0 && probe.visible != null) {
-                    return GridTarget(probe.visible, currentGrid.columns)
-                }
+                val settled = awaitSettledGrid(packName) ?: return null
+                currentGrid = settled.grid
+                probe = probeGrid(currentGrid, targetIndex)
+                settledHighlightBounds(settled) { probe }?.let { return GridTarget(settled, it) }
             }
             if (probe == null) {
                 consecutiveNullProbes++
@@ -895,44 +885,38 @@ class DcConTrayLocator(
             }
             val state = Triple(currentGrid.viewport, currentGrid.cells, currentGrid.event?.let { it.first..it.last })
             if (!visited.add(state) && (lastDirection == direction || reversalCount >= 2)) break
-            val gentle = probe?.nudge == true || (lastDirection != 0 && lastDirection != direction)
+            val nudgingTarget = probe?.nudge == true
+            val gentle = nudgingTarget || (lastDirection != 0 && lastDirection != direction)
             val rowDist = probe?.rowDistance ?: 0
             lastDirection = direction
             Log.d(TAG, "Grid probe step=$step dir=$direction dist=$rowDist site=${probe?.visible} ratio=${probe?.visibleRatio} items=${currentGrid.event?.first}..${currentGrid.event?.last}")
-            val moved = scrollGrid(currentGrid, direction, gentle, probe?.visibleRatio ?: 0f, rowDist) ?: break
+            val moved = scrollGrid(currentGrid, direction, gentle, probe?.visibleRatio ?: 0f, rowDist) { beforeSwipe ->
+                if (nudgingTarget && currentGrid == beforeSwipe) failedNudgeAt = beforeSwipe
+            } ?: break
             currentGrid = moved
             probe = probeGrid(currentGrid, targetIndex)
         }
 
-        // Wait until RecyclerView scroll inertia completely stops before measuring the final highlight rect.
-        val (finalGrid, final) = awaitSettledGrid(currentGrid, targetIndex)
-        val visible = if (final?.direction == 0) final.visible else final?.boundsAtEdge()
-        return GridTarget(visible, finalGrid.columns)
+        val settled = awaitSettledGrid(packName) ?: return null
+        val bounds = settledHighlightBounds(settled, failedNudgeAt) { probeGrid(it, targetIndex) }
+        Log.d(TAG, "Grid final target=$targetIndex visible=${bounds != null} unchangedAfterNudge=${failedNudgeAt == settled.grid}")
+        return GridTarget(settled, bounds)
     }
 
-    private suspend fun awaitSettledGrid(
-        initial: StickerGrid,
-        targetIndex: Int,
-    ): Pair<StickerGrid, GridProbe?> {
-        var prev = initial
-        var stableTicks = 0
-        repeat(10) {
-            delay(55)
-            val curr = readGrid() ?: return@repeat
-            if (curr.cells == prev.cells && curr.viewport == prev.viewport) {
-                stableTicks++
-                if (stableTicks >= 1) {
-                    return curr to probeGrid(curr, targetIndex)
-                }
-            } else {
-                stableTicks = 0
-                prev = curr
+    private suspend fun awaitSettledGrid(packName: String): SettledGridSnapshot<StickerGrid>? {
+        val started = SystemClock.uptimeMillis()
+        val settled = awaitStableGridSnapshot {
+            readGrid()?.takeIf { grid ->
+                !grid.viewport.isEmpty && grid.columns > 0 && grid.cells.any { !it.header } &&
+                    (grid.packHeader == null || packMatches(grid.packHeader, packName) != PackNameMatch.NONE)
             }
         }
-        return prev to probeGrid(prev, targetIndex)
+        Log.d(TAG, "Grid settled=${settled != null} elapsedMs=${SystemClock.uptimeMillis() - started}")
+        return settled
     }
 
     private fun readGrid(): StickerGrid? = withRoot { root ->
+        val motionVersion = DcInsideContextBus.trayMotionVersion.value
         val grid = findStickerGrid(root) ?: return@withRoot null
         try {
             val bounds = grid.bounds()
@@ -968,9 +952,15 @@ class DcConTrayLocator(
             val event = lastGridScroll()?.takeIf {
                 it.time >= gridEventSince && it.windowId == grid.windowId && it.first >= 0 && it.last >= it.first
             }
+            val header = if (cells.any { it.header }) visibleView(grid, "dccon_picker_title_name") else null
+            val packHeader = try {
+                header?.text?.toString()?.takeIf(String::isNotBlank)?.let(::cleanPackHeader)
+            } finally { header?.recycle() }
+            if (motionVersion != DcInsideContextBus.trayMotionVersion.value) return@withRoot null
             StickerGrid(
                 bounds, viewport, cells.sortedWith(compareBy({ it.bounds.top }, { it.bounds.left })),
                 columns, if (grid.viewIdResourceName == DCConGridViewId || cells.any { it.header }) 1 else 0, event,
+                motionVersion, packHeader,
             )
         } finally { grid.recycle() }
     }
@@ -1096,6 +1086,7 @@ class DcConTrayLocator(
         gentle: Boolean,
         visibleRatio: Float,
         rowDistance: Int = 0,
+        onUnmovedSwipe: (StickerGrid) -> Unit = {},
     ): StickerGrid? {
         // Fast fling swipe when target is far away (>= 6 rows) so deep icons take ~0.5s instead of 3+ seconds.
         if (!gentle && rowDistance >= 6) {
@@ -1136,7 +1127,10 @@ class DcConTrayLocator(
         val offset = distance / 2 * direction
         val dispatched = performSwipe(x, y + offset, x, y - offset, if (gentle) 260 else 360)
         Log.d(TAG, "Grid swipe dir=$direction gentle=$gentle dy=$distance dispatched=$dispatched")
-        return if (dispatched) waitForGridMove(current) else null
+        if (!dispatched) return null
+        val moved = waitForGridMove(current)
+        if (moved == null) onUnmovedSwipe(current)
+        return moved
     }
 
     private suspend fun waitForGridMove(before: StickerGrid): StickerGrid? {
@@ -1439,16 +1433,16 @@ class DcConTrayLocator(
     }
 
     private fun <T> withRoot(block: (AccessibilityNodeInfo) -> T): T? {
-        val root = rootProvider() ?: return null
         return try {
-            if (windowId == null || root.windowId == windowId) block(root) else null
+            val root = rootProvider() ?: return null
+            try {
+                if (windowId == null || root.windowId == windowId) block(root) else null
+            } finally { root.recycle() }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
             Log.w(TAG, "Accessibility query error", error)
             null
-        } finally {
-            root.recycle()
         }
     }
 

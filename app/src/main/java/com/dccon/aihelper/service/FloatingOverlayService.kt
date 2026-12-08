@@ -58,6 +58,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -1228,14 +1229,18 @@ class FloatingOverlayService : Service() {
                 pill?.visibility = View.VISIBLE
             }
             Toast.makeText(this@FloatingOverlayService, outcome.message, Toast.LENGTH_LONG).show()
-            outcome.highlightBounds?.let { rect ->
-                showIconHighlight(rect, item.ocrCaption.ifBlank { item.title })
+            outcome.highlight?.let { highlight ->
+                if (withContext(Dispatchers.Default) { highlight.isCurrent() }) {
+                    showIconHighlight(highlight, item.ocrCaption.ifBlank { item.title })
+                }
             }
         }
     }
 
-    private fun showIconHighlight(targetRect: Rect, labelText: String) {
+    private fun showIconHighlight(highlight: TrayHighlight, labelText: String) {
         clearHighlight()
+        val targetRect = highlight.bounds
+        if (highlight.motionVersion != DcInsideContextBus.trayMotionVersion.value) return
         if (!Settings.canDrawOverlays(this) || targetRect.isEmpty) return
 
         val badgeHeight = dp(24)
@@ -1305,14 +1310,20 @@ class FloatingOverlayService : Service() {
                 }
             }
             highlightJob = scope.launch {
-                // Gentle pulse animation for ~6.5 seconds, then auto-clear
-                repeat(13) { step ->
+                val motionWatcher = launch {
+                    DcInsideContextBus.trayMotionVersion.first { it != highlight.motionVersion }
+                    clearHighlight()
+                }
+                for (step in 0 until 13) {
                     container.animate()
                         .alpha(if (step % 2 == 0) 0.55f else 1.0f)
                         .setDuration(480L)
                         .start()
                     delay(500L)
+                    // Closing the picker or changing layout can also invalidate a box without scrolling.
+                    if (!withContext(Dispatchers.Default) { highlight.isCurrent() }) break
                 }
+                motionWatcher.cancel()
                 clearHighlight()
             }
         } catch (error: Exception) {

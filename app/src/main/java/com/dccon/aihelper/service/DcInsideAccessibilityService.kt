@@ -75,6 +75,7 @@ class DcInsideAccessibilityService : AccessibilityService() {
         packThumbnailStore = PackThumbnailStore(this)
         DcInsideContextBus.trayNavigator = DcConTrayNavigator { request ->
             navigationLock.withLock {
+                DcInsideContextBus.invalidateTrayPosition()
                 trayScroll = null
                 packScroll = null
                 navigatingTray = true
@@ -115,7 +116,8 @@ class DcInsideAccessibilityService : AccessibilityService() {
         val eventPackage = event.packageName?.toString()
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
             if (eventPackage == DCINSIDE_PACKAGE) {
-                if (navigatingTray) recordTrayScroll(event) else scheduleCapture()
+                recordTrayScroll(event)
+                if (!navigatingTray) scheduleCapture()
             }
             return
         }
@@ -183,6 +185,7 @@ class DcInsideAccessibilityService : AccessibilityService() {
                 FloatingOverlayService.showAutomatically(this)
             }
         } else {
+            DcInsideContextBus.invalidateTrayPosition()
             handler.removeCallbacks(capture)
             captureJob?.cancel()
             captureGeneration++
@@ -208,13 +211,17 @@ class DcInsideAccessibilityService : AccessibilityService() {
         try {
             val id = source.viewIdResourceName.orEmpty()
             val snapshot = TrayScrollWindow(event.eventTime, event.fromIndex, event.toIndex, source.windowId, event.scrollX)
-            if (id == DCConGridViewId && event.fromIndex >= 0 && event.toIndex >= event.fromIndex) {
+            if (id == DCConGridViewId) {
                 trayScroll = snapshot
+                DcInsideContextBus.invalidateTrayPosition()
+            } else if (id.endsWith("/dccon_picker_new_list")) {
+                DcInsideContextBus.invalidateTrayPosition()
             } else if (id.endsWith("/tab_list") || id.endsWith("/dccon_picker_new_tab") ||
                 source.className?.contains("HorizontalScrollView") == true ||
                 (event.scrollDeltaX != 0 && source.collectionInfo?.rowCount == 1)
             ) {
                 packScroll = snapshot
+                DcInsideContextBus.invalidateTrayPosition()
             }
         } finally { source.recycle() }
     }

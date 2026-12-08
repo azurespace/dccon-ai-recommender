@@ -7,6 +7,7 @@ import com.dccon.aihelper.model.RecommendationResult
 import com.dccon.aihelper.model.ScreenContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class TrayLocateRequest(
     val packName: String,
@@ -22,9 +23,15 @@ data class PackCatalogEntry(
     val firstIconUri: String? = null,
 )
 
+class TrayHighlight(
+    val bounds: Rect,
+    val motionVersion: Long,
+    val isCurrent: () -> Boolean,
+)
+
 data class TrayLocateOutcome(
     val foundPack: Boolean,
-    val highlightBounds: Rect? = null,
+    val highlight: TrayHighlight? = null,
     val message: String,
 )
 
@@ -47,6 +54,13 @@ fun interface DcInsideDraftInserter {
 data class OverlayRecommendation(val title: String, val result: RecommendationResult)
 
 object DcInsideContextBus {
+    private val trayMotion = MutableStateFlow(0L)
+    val trayMotionVersion = trayMotion.asStateFlow()
+
+    fun invalidateTrayPosition() {
+        trayMotion.update { it + 1 }
+    }
+
     private val overlayRecommendation = MutableStateFlow<OverlayRecommendation?>(null)
     val latestOverlayRecommendation = overlayRecommendation.asStateFlow()
 
