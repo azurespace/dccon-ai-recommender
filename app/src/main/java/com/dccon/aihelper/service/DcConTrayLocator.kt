@@ -121,8 +121,15 @@ class DcConTrayLocator(
             ?: request.locationLabel
         val highlight = target?.bounds?.let { bounds ->
             val snapshot = target.settled.grid
-            TrayHighlight(bounds, snapshot.motionVersion) {
-                readGrid() == snapshot && (selectedTab == null || selectedPackTabKey() == selectedTab)
+            val targetProbe = probeGrid(snapshot, request.indexInPack)
+            TrayHighlight(bounds) {
+                val current = readGrid()
+                current != null &&
+                    current.bounds == snapshot.bounds && current.viewport == snapshot.viewport &&
+                    current.columns == snapshot.columns && current.headerRows == snapshot.headerRows &&
+                    current.packHeader == snapshot.packHeader &&
+                    probeGrid(current, request.indexInPack) == targetProbe &&
+                    (selectedTab == null || selectedPackTabKey() == selectedTab)
             }
         }
         return TrayLocateOutcome(
@@ -905,13 +912,14 @@ class DcConTrayLocator(
 
     private suspend fun awaitSettledGrid(packName: String): SettledGridSnapshot<StickerGrid>? {
         val started = SystemClock.uptimeMillis()
+        var validSamples = 0
         val settled = awaitStableGridSnapshot {
             readGrid()?.takeIf { grid ->
                 !grid.viewport.isEmpty && grid.columns > 0 && grid.cells.any { !it.header } &&
                     (grid.packHeader == null || packMatches(grid.packHeader, packName) != PackNameMatch.NONE)
-            }
+            }?.also { validSamples++ }
         }
-        Log.d(TAG, "Grid settled=${settled != null} elapsedMs=${SystemClock.uptimeMillis() - started}")
+        Log.d(TAG, "Grid settled=${settled != null} validSamples=$validSamples elapsedMs=${SystemClock.uptimeMillis() - started}")
         return settled
     }
 

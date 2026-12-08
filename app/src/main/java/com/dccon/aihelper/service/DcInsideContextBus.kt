@@ -25,7 +25,6 @@ data class PackCatalogEntry(
 
 class TrayHighlight(
     val bounds: Rect,
-    val motionVersion: Long,
     val isCurrent: () -> Boolean,
 )
 

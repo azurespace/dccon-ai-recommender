@@ -1205,8 +1205,8 @@ class FloatingOverlayService : Service() {
         locateJob = scope.launch {
             val pill = overlay
             pill?.visibility = View.INVISIBLE
-            val outcome = try {
-                navigator.locateInTray(
+            try {
+                val outcome = navigator.locateInTray(
                     TrayLocateRequest(
                         packName = item.packName,
                         indexInPack = recommendation.indexInPack,
@@ -1215,6 +1215,10 @@ class FloatingOverlayService : Service() {
                         packageIdx = item.dcConPackageIdx,
                     ),
                 )
+                val highlight = outcome.highlight
+                val shown = highlight != null && showIconHighlight(highlight, recommendation.indexInPack + 1)
+                Log.d(TAG, "Highlight selection index=${recommendation.indexInPack} located=${highlight != null} shown=$shown")
+                if (!shown) Toast.makeText(this@FloatingOverlayService, outcome.message, Toast.LENGTH_LONG).show()
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -1224,24 +1228,18 @@ class FloatingOverlayService : Service() {
                     "📍 ${item.packName} — $location",
                     Toast.LENGTH_LONG,
                 ).show()
-                return@launch
             } finally {
-                pill?.visibility = View.VISIBLE
-            }
-            Toast.makeText(this@FloatingOverlayService, outcome.message, Toast.LENGTH_LONG).show()
-            outcome.highlight?.let { highlight ->
-                if (withContext(Dispatchers.Default) { highlight.isCurrent() }) {
-                    showIconHighlight(highlight, item.ocrCaption.ifBlank { item.title })
-                }
+                if (pillHiddenByHighlight !== pill) pill?.visibility = View.VISIBLE
             }
         }
     }
 
-    private fun showIconHighlight(highlight: TrayHighlight, labelText: String) {
+    private suspend fun showIconHighlight(highlight: TrayHighlight, stickerNumber: Int): Boolean {
         clearHighlight()
         val targetRect = highlight.bounds
-        if (highlight.motionVersion != DcInsideContextBus.trayMotionVersion.value) return
-        if (!Settings.canDrawOverlays(this) || targetRect.isEmpty) return
+        if (!Settings.canDrawOverlays(this) || targetRect.isEmpty) return false
+        val checkedVersion = DcInsideContextBus.trayMotionVersion.value
+        if (!withContext(Dispatchers.Default) { highlight.isCurrent() }) return false
 
         val badgeHeight = dp(24)
         val pad = dp(4)
@@ -1262,7 +1260,7 @@ class FloatingOverlayService : Service() {
         )
 
         val badge = TextView(this).apply {
-            text = "👇 ${labelText.take(10)}"
+            text = "추천 · ${stickerNumber}번"
             textSize = 11f
             setTextColor(Color.rgb(12, 24, 36))
             setTypeface(typeface, Typeface.BOLD)
@@ -1296,7 +1294,7 @@ class FloatingOverlayService : Service() {
             title = "디시콘 위치 표시"
         }
 
-        try {
+        return try {
             windowManager.addView(container, params)
             highlightOverlay = container
             overlay?.let { pill ->
@@ -1311,23 +1309,28 @@ class FloatingOverlayService : Service() {
             }
             highlightJob = scope.launch {
                 val motionWatcher = launch {
-                    DcInsideContextBus.trayMotionVersion.first { it != highlight.motionVersion }
+                    // RecyclerView can deliver a final scroll event after the cells have stopped.
+                    DcInsideContextBus.trayMotionVersion.first { version ->
+                        version != checkedVersion && !withContext(Dispatchers.Default) { highlight.isCurrent() }
+                    }
+                    Log.d(TAG, "Highlight target moved from $targetRect")
                     clearHighlight()
                 }
                 for (step in 0 until 13) {
-                    container.animate()
-                        .alpha(if (step % 2 == 0) 0.55f else 1.0f)
-                        .setDuration(480L)
-                        .start()
                     delay(500L)
                     // Closing the picker or changing layout can also invalidate a box without scrolling.
-                    if (!withContext(Dispatchers.Default) { highlight.isCurrent() }) break
+                    if (!withContext(Dispatchers.Default) { highlight.isCurrent() }) {
+                        Log.d(TAG, "Highlight target no longer visible at $targetRect")
+                        break
+                    }
                 }
                 motionWatcher.cancel()
                 clearHighlight()
             }
+            true
         } catch (error: Exception) {
             Log.w(TAG, "Could not show highlight overlay", error)
+            false
         }
     }
 

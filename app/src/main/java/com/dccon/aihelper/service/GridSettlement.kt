@@ -11,8 +11,10 @@ internal suspend fun <G : Any> awaitStableGridSnapshot(
 ): SettledGridSnapshot<G>? {
     var previous: G? = null
     var stableTicks = 0
+    var missing = 0
 
-    repeat(10) {
+    // A fling can keep moving beyond the first ten samples. Finish early once it stops.
+    repeat(32) {
         delay(55L)
 
         val current = read()
@@ -21,9 +23,11 @@ internal suspend fun <G : Any> awaitStableGridSnapshot(
             // A missing frame invalidates the stability streak.
             previous = null
             stableTicks = 0
+            if (++missing == 10) return null
             return@repeat
         }
 
+        missing = 0
         stableTicks = if (current == previous) {
             stableTicks + 1
         } else {

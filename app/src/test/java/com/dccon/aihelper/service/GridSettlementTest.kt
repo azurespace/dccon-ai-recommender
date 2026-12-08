@@ -46,12 +46,18 @@ class GridSettlementTest {
     }
 
     @Test
+    fun waitsForTheTargetToStopAfterALongFling() = runTest {
+        val moving = Array(11) { offset -> target.copy(rect = GridCellBox(0, offset, 100, 100 + offset)) }
+        assertEquals(target, sample(*moving, target, target, target, target)?.grid)
+    }
+
+    @Test
     fun continuousMovementReturnsNoHighlight() = runTest {
-        val frames = Array(10) { offset -> target.copy(rect = GridCellBox(0, offset, 100, 100 + offset)) }
+        val frames = Array(40) { offset -> target.copy(rect = GridCellBox(0, offset, 100, 100 + offset)) }
         val settled = sample(*frames)
         assertNull(settled)
         assertNull(bounds(settled))
-        assertEquals(550L, currentTime)
+        assertEquals(1760L, currentTime)
     }
 
     @Test
@@ -63,7 +69,7 @@ class GridSettlementTest {
     @Test
     fun disappearingTrayDoesNotReturnOldBounds() = runTest {
         assertNull(bounds(sample(target, target, null)))
-        assertEquals(550L, currentTime)
+        assertEquals(660L, currentTime)
     }
 
     @Test
